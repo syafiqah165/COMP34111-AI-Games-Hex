@@ -2,14 +2,16 @@ import time
 from random import choice
 
 from agents.Group016.board import HexBoard, colour_to_player, opponent
-from agents.Group016.mcts import flat_monte_carlo, mcts_search
+from agents.Group016.mcts import flat_monte_carlo, mcts_search, random_playout
 from agents.Group016.swap_policy import should_swap, opening_move
+from agents.Group016.playouts import bridge_playout
 from src.AgentBase import AgentBase
 from src.Board import Board
 from src.Colour import Colour
 from src.Move import Move
 
 USE_SWAP_POLICY = True
+USE_BRIDGE_PLAYOUT = True
 USE_MCTS = True  # False = fall back to flat Monte Carlo
 
 # Time management: the whole game gets 5 minutes of our thinking time
@@ -25,7 +27,8 @@ class Group016Agent(AgentBase):
     1. On turn 2 (only possible as player 2), decide whether to swap or not
     2. If a move wins immediately, play it.
     3. If the opponent could win with their next move, block that cell.
-    4. Otherwise, run MCTS (UCT) with a per-move time budget.
+    4. Otherwise, run MCTS (UCT) with a per-move time budget, using
+       bridge-saving playouts if USE_BRIDGE_PLAYOUT is on.
 
     The board logic (legal moves, win detection) lives in board.py so that the
     decision step can be replaced by the team's chosen algorithm later.
@@ -76,8 +79,9 @@ class Group016Agent(AgentBase):
                     return Move(*hb.to_xy(cell))
 
         budget = self.move_budget(len(moves))
+        playout = bridge_playout if USE_BRIDGE_PLAYOUT else random_playout
         if USE_MCTS:
-            move = mcts_search(hb, me, time_limit=budget)
+            move = mcts_search(hb, me, time_limit=budget, playout=playout)
         else:
-            move = flat_monte_carlo(hb, me, time_limit=budget)
+            move = flat_monte_carlo(hb, me, time_limit=budget, playout=playout)
         return Move(*hb.to_xy(move))
