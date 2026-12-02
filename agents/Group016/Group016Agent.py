@@ -1,7 +1,8 @@
+import time
 from random import choice
 
 from agents.Group016.board import HexBoard, colour_to_player, opponent
-from agents.Group016.mcts import flat_monte_carlo
+from agents.Group016.mcts import flat_monte_carlo, mcts_search
 from agents.Group016.swap_policy import should_swap, opening_move
 from src.AgentBase import AgentBase
 from src.Board import Board
@@ -9,6 +10,14 @@ from src.Colour import Colour
 from src.Move import Move
 
 USE_SWAP_POLICY = True
+USE_MCTS = True  # False = fall back to flat Monte Carlo
+
+# Time management: the whole game gets 5 minutes of our thinking time
+TOTAL_TIME = 300.0
+SAFETY_MARGIN = 20.0   # never plan to use the last 20s
+MIN_MOVE_TIME = 0.05
+MAX_MOVE_TIME = 8.0
+
 class Group016Agent(AgentBase):
     """Week 1 baseline for Group016.
 
@@ -16,7 +25,7 @@ class Group016Agent(AgentBase):
     1. On turn 2 (only possible as player 2), decide whether to swap or not
     2. If a move wins immediately, play it.
     3. If the opponent could win with their next move, block that cell.
-    4. Otherwise, play a random empty cell.
+    4. Otherwise, run MCTS (UCT) with a per-move time budget.
 
     The board logic (legal moves, win detection) lives in board.py so that the
     decision step can be replaced by the team's chosen algorithm later.
@@ -24,8 +33,26 @@ class Group016Agent(AgentBase):
 
     def __init__(self, colour: Colour):
         super().__init__(colour)
+        self.time_used = 0.0
+
+    def move_budget(self, empty_cells: int) -> float:
+        """How long to think this move.
+
+        Split the time we have left evenly over the moves we still expect to
+        make (about half the empty cells, since we alternate with the opponent).
+        """
+        remaining = TOTAL_TIME - SAFETY_MARGIN - self.time_used
+        moves_left = max(empty_cells / 2, 1)
+        return max(MIN_MOVE_TIME, min(MAX_MOVE_TIME, remaining / moves_left))
 
     def make_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
+        start = time.time()
+        try:
+            return self._choose_move(turn, board, opp_move)
+        finally:
+            self.time_used += time.time() - start
+
+    def _choose_move(self, turn: int, board: Board, opp_move: Move | None) -> Move:
         if USE_SWAP_POLICY:
             if turn == 1:
                 return opening_move()
@@ -48,4 +75,9 @@ class Group016Agent(AgentBase):
                 if hb.is_winning_move(cell, player):
                     return Move(*hb.to_xy(cell))
 
-        return Move(*hb.to_xy(flat_monte_carlo(hb, me)))
+        budget = self.move_budget(len(moves))
+        if USE_MCTS:
+            move = mcts_search(hb, me, time_limit=budget)
+        else:
+            move = flat_monte_carlo(hb, me, time_limit=budget)
+        return Move(*hb.to_xy(move))
