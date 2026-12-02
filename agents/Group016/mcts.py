@@ -84,7 +84,8 @@ def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.
     deadline = time.time() + time_limit
     iterations = 0
 
-    while time.time() < deadline:
+    # Always run at least one iteration so root has a child to return
+    while iterations == 0 or time.time() < deadline:
         node = root
         sim = board.copy()
 
