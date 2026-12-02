@@ -20,7 +20,7 @@ def random_playout(board: HexBoard, to_move: int) -> int:
     return RED if sim.has_won(RED) else BLUE
 
 
-def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0) -> int:
+def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=random_playout) -> int:
     """Try every empty cell with random playouts and return the best one."""
     moves = board.legal_moves()
     wins = {m: 0 for m in moves}
@@ -30,7 +30,7 @@ def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0) -> int:
     while time.time() < deadline:
         m = moves[i % len(moves)]
         board.play(m, me)
-        if random_playout(board, opponent(me)) == me:
+        if playout(board, opponent(me)) == me:
             wins[m] += 1
         board.undo(m)
         plays[m] += 1
