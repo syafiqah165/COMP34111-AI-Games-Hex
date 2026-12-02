@@ -71,7 +71,7 @@ class Node:
         )
 
 
-def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 1.4,
+def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.7,
                 playout=random_playout, stats: dict | None = None) -> int:
     """Monte Carlo Tree Search with UCT. Returns the cell to play.
 
