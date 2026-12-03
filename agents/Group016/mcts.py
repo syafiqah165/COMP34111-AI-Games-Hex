@@ -12,8 +12,9 @@ def random_playout(board: HexBoard, to_move: int) -> tuple[int, HexBoard]:
     cell first and check for a winner once at the end.
     The board method does this faster, with the same odds (see board.py).
     """
-
-    return board.random_playout_winner(to_move)
+    cells = board.random_fill(to_move)
+    winner = board._has_won_cells(cells, RED)
+    return winner, cells
 
 
 def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=random_playout) -> int:
@@ -147,9 +148,9 @@ def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.
         # 1. Selection: walk down fully expanded nodes using UCT
         while not node.untried and node.children:
             if use_rave:
-                node = node.best_uct_child(c, k)
+                node = node.best_rave_child(c, k)
             else:
-                node = node.best_uct_child_plain(c)
+                node = node.best_uct_child(c)
             sim.play(node.move, node.player)
 
         # 2. Expansion: add one child for a move not tried yet
@@ -179,7 +180,7 @@ def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.
                     cell = child.move
                     player = child.player
 
-                    if final_board.cells[cell] == player:
+                    if final_board[cell] == player:
                         child.amaf_visits += 1
 
                         if winner == player:

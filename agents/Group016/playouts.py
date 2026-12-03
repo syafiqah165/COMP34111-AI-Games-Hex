@@ -30,4 +30,4 @@ def bridge_playout(board: HexBoard, to_move: int) -> tuple[int, HexBoard]:
         player = opponent(player)
 
     winner = RED if sim.has_won(RED) else BLUE
-    return winner, sim
+    return winner, sim.cells
