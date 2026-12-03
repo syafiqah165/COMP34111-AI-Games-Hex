@@ -12,7 +12,12 @@ import time
 
 from agents.Group016.board import BLUE, RED, HexBoard
 from agents.Group016.mcts import random_playout
-from agents.Group016.playouts import bridge_playout, find_bridge
+from agents.Group016.playouts import bridge_playout
+from agents.Group016.tests.test_board import (
+    _reference_bridge_playout,
+    _reference_find_bridge,
+    _reference_random_playout,
+)
 
 REPEATS = 5
 
@@ -90,7 +95,7 @@ def main():
 
     mid = _position(0, 40)
     cells = range(121)
-    old = _best(lambda: [find_bridge(mid, c, RED) for c in cells], 50) / 121
+    old = _best(lambda: [_reference_find_bridge(mid, c, RED) for c in cells], 50) / 121
     new = _best(lambda: [mid.bridge_response(c, RED) for c in cells], 50) / 121
     rows.append(("find_bridge -> bridge_response", old, new))
 
@@ -105,10 +110,17 @@ def main():
         print(f"stones_to_connect, {stones:2d} stones on board: {t:7.1f} us per call")
 
     print()
-    hb = _position(0, 10)
-    for name, fn in (("random_playout", random_playout), ("bridge_playout", bridge_playout)):
-        t = _best(lambda: fn(hb, RED), 1000)
-        print(f"{name} (unchanged code, current board): {1e6 / t:8.0f} playouts/s")
+    print(f"{'playouts per second':34s}{'original':>10s}{'current':>10s}{'speed-up':>10s}")
+    for stones in (10, 40):
+        hb = _position(0, stones)
+        old = 1e6 / _best(lambda: _reference_random_playout(hb, RED), 1000)
+        new = 1e6 / _best(lambda: random_playout(hb, RED), 1000)
+        print(f"random playout, {stones:2d} stones{'':12s}{old:10.0f}{new:10.0f}{new / old:9.1f}x")
+    for stones in (10, 40):
+        hb = _position(0, stones)
+        old = 1e6 / _best(lambda: _reference_bridge_playout(hb, RED), 300)
+        new = 1e6 / _best(lambda: bridge_playout(hb, RED), 300)
+        print(f"bridge playout, {stones:2d} stones{'':12s}{old:10.0f}{new:10.0f}{new / old:9.1f}x")
 
 
 if __name__ == "__main__":

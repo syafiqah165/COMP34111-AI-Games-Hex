@@ -17,6 +17,7 @@ This module only answers questions about a position. It does not decide which
 move to play; that belongs to the agent.
 """
 
+import random
 from collections import deque
 
 from src.Board import Board
@@ -202,7 +203,11 @@ class HexBoard:
         Called once at the end of every playout, so it is kept lean: edge
         tests are list lookups.
         """
-        cells = self.cells
+        return self._has_won_cells(self.cells, player)
+
+    def _has_won_cells(self, cells: list[int], player: int) -> bool:
+        """has_won for any cell list of this board's size (used by playouts,
+        which work on a filled-in copy of the cells)."""
         nbs = self.neighbours
         is_end = self._t.is_end[player]
         stack = [c for c in self._t.start_cells[player] if cells[c] == player]
@@ -224,6 +229,37 @@ class HexBoard:
         if self.has_won(BLUE):
             return BLUE
         return EMPTY
+
+    # ---- playouts ------------------------------------------------------
+
+    def random_fill(self, to_move: int) -> list[int]:
+        """A copy of the cells with every empty cell filled, as if both
+        players kept playing random moves, to_move first. The board itself
+        is not changed.
+
+        In a random game the players alternate, so to_move ends up with a
+        random half of the empty cells (the extra one if the count is odd)
+        and the opponent gets the rest. Choosing that half directly with
+        random.sample gives every final board the same chance as shuffling
+        and alternating, with about half the random numbers.
+        """
+        cells = self.cells
+        other = 3 - to_move
+        empty = [i for i, v in enumerate(cells) if v == EMPTY]
+        filled = [other if v == EMPTY else v for v in cells]
+        for c in random.sample(empty, (len(empty) + 1) // 2):
+            filled[c] = to_move
+        return filled
+
+    def random_playout_winner(self, to_move: int) -> int:
+        """Play the rest of the game randomly (to_move first) and return the
+        winner, RED or BLUE. The board itself is not changed.
+
+        A full Hex board always has exactly one winner, so only Red needs
+        checking. Same results on average as filling cells one by one in a
+        shuffled order, but faster.
+        """
+        return RED if self._has_won_cells(self.random_fill(to_move), RED) else BLUE
 
     # ---- patterns and evaluation ---------------------------------------
 

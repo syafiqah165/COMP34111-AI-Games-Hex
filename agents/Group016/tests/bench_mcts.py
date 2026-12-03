@@ -11,7 +11,8 @@ Each is run several times and the best is kept, as laptop CPU speed varies.
 import random
 
 from agents.Group016.board import BLUE, RED, HexBoard
-from agents.Group016.mcts import Node, mcts_search
+from agents.Group016.mcts import Node, mcts_search, random_playout
+from agents.Group016.tests.test_board import _reference_random_playout
 from agents.Group016.tests.test_mcts import _original_best_uct_child
 
 SECONDS = 2.0
@@ -26,13 +27,15 @@ def _position(stones: int) -> HexBoard:
     return hb
 
 
-def _best_iterations(hb: HexBoard) -> float:
+def _best_iterations(hb: HexBoard, playout=random_playout) -> float:
     best = 0
     for _ in range(REPEATS):
         stats = {}
-        mcts_search(hb, RED, time_limit=SECONDS, stats=stats)
+        mcts_search(hb, RED, time_limit=SECONDS, playout=playout, stats=stats)
         best = max(best, stats["iterations"])
     return best / SECONDS
+
+
 
 
 def main():
@@ -45,6 +48,17 @@ def main():
         old = _best_iterations(hb)
         Node.best_uct_child = current
         new = _best_iterations(hb)
+        print(f"mcts_search, {stones:2d} stones on board  {old:10.0f}{new:10.0f}{new / old:9.2f}x")
+
+    print()
+    print(f"{'iterations per second':30s}{'original':>10s}{'current':>10s}{'speed-up':>10s}")
+    print("(original UCT selection and playout vs current; all optimisations)")
+    for stones in (1, 30):
+        hb = _position(stones)
+        Node.best_uct_child = _original_best_uct_child
+        old = _best_iterations(hb, _reference_random_playout)
+        Node.best_uct_child = current
+        new = _best_iterations(hb, random_playout)
         print(f"mcts_search, {stones:2d} stones on board  {old:10.0f}{new:10.0f}{new / old:9.2f}x")
 
 

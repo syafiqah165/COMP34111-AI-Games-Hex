@@ -10,15 +10,9 @@ def random_playout(board: HexBoard, to_move: int) -> int:
 
     A full Hex board always has exactly one winner, so we fill every empty
     cell first and check for a winner once at the end.
+    The board method does this faster, with the same odds (see board.py).
     """
-    sim = board.copy()
-    empty = sim.legal_moves()
-    random.shuffle(empty)
-    player = to_move
-    for cell in empty:
-        sim.play(cell, player)
-        player = opponent(player)
-    return RED if sim.has_won(RED) else BLUE
+    return board.random_playout_winner(to_move)
 
 
 def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=random_playout) -> int:

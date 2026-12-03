@@ -14,7 +14,7 @@ import random
 from itertools import combinations
 
 from agents.Group016.board import BLUE, EMPTY, RED, UNREACHABLE, HexBoard
-from agents.Group016.playouts import find_bridge
+from agents.Group016.playouts import bridge_playout, find_bridge
 from src.Board import Board
 from src.Colour import Colour
 
@@ -71,7 +71,24 @@ def test_bridge_response_matches_find_bridge():
     for _, hb in _random_boards(1000, seed=2):
         for c in range(hb.size * hb.size):
             for owner in (RED, BLUE):
-                assert hb.bridge_response(c, owner) == find_bridge(hb, c, owner)
+                want = _reference_find_bridge(hb, c, owner)
+                assert hb.bridge_response(c, owner) == want
+                assert find_bridge(hb, c, owner) == want
+
+
+def test_bridge_playout_identical_to_original():
+    # same random seed -> exactly the same game as Qistina's original code
+    for _, hb in _random_boards(300, seed=10):
+        if hb.winner() != EMPTY:
+            continue
+        for to_move in (RED, BLUE):
+            before = hb.cells[:]
+            random.seed(42)
+            got = bridge_playout(hb, to_move)
+            random.seed(42)
+            want = _reference_bridge_playout(hb, to_move)
+            assert got == want
+            assert hb.cells == before
 
 
 def test_bridge_table_entries_are_real_bridges():
@@ -98,6 +115,68 @@ def test_bridge_response_example():
     assert hb.bridge_response(c, BLUE) is None  # not Blue's bridge
     hb.play(e, BLUE)
     assert hb.bridge_response(c, RED) is None   # other gap already taken
+
+
+# ---- fast playout -------------------------------------------------------------
+
+def test_random_fill_shape():
+    for _, hb in _random_boards(1000, seed=7):
+        before = hb.cells[:]
+        empty = hb.legal_moves()
+        for to_move in (RED, BLUE):
+            filled = hb.random_fill(to_move)
+            assert hb.cells == before                        # board unchanged
+            assert EMPTY not in filled                       # every cell filled
+            assert all(filled[c] == v for c, v in enumerate(before) if v != EMPTY)
+            mine = sum(filled[c] == to_move for c in empty)
+            assert mine == (len(empty) + 1) // 2             # to_move moved first
+
+
+def test_random_playout_winner_matches_filled_board():
+    random.seed(0)
+    for _, hb in _random_boards(500, seed=8):
+        for to_move in (RED, BLUE):
+            state = random.getstate()
+            filled = hb.random_fill(to_move)
+            random.setstate(state)                           # same random choices
+            winner = hb.random_playout_winner(to_move)
+            check = HexBoard(hb.size)
+            check.cells = filled
+            assert winner == (RED if check.has_won(RED) else BLUE)
+            assert not (check.has_won(RED) and check.has_won(BLUE))
+
+
+def test_random_playout_same_odds_as_original():
+    """The new playout picks cells differently from the original, so the
+    individual games differ, but every final board should be equally likely.
+    Check that the win rate it reports matches the original's."""
+    original_playout = _reference_random_playout
+    rng = random.Random(9)
+    for stones in (0, 6, 14):
+        hb = HexBoard(5)
+        for i, c in enumerate(rng.sample(range(25), stones)):
+            hb.play(c, RED if i % 2 == 0 else BLUE)
+        if hb.winner() != EMPTY:
+            continue
+        n = 20000
+        random.seed(1)
+        old = sum(original_playout(hb, RED) == RED for _ in range(n)) / n
+        random.seed(2)
+        new = sum(hb.random_playout_winner(RED) == RED for _ in range(n)) / n
+        assert abs(old - new) < 0.03, (stones, old, new)  # ~8 standard errors
+
+
+def test_random_fill_every_split_equally_likely():
+    # 4 empty cells, Red first: Red gets 2 of them; all 6 choices should
+    # turn up about equally often (as with shuffle-and-alternate)
+    hb = HexBoard(2)
+    random.seed(3)
+    counts = {}
+    for _ in range(12000):
+        key = tuple(hb.random_fill(RED))
+        counts[key] = counts.get(key, 0) + 1
+    assert len(counts) == 6
+    assert all(1700 < v < 2300 for v in counts.values()), counts
 
 
 # ---- stones_to_connect --------------------------------------------------------
@@ -147,6 +226,55 @@ def test_stones_to_connect_examples():
         hb.play(hb.to_index(x, 5), RED)          # Red column down the middle
     assert hb.stones_to_connect(RED) == (0, [])  # already won
     assert hb.stones_to_connect(BLUE) == (UNREACHABLE, [])  # completely cut off
+
+
+# ---- reference implementation (original code, kept for comparison) ---------
+
+def _reference_random_playout(board, to_move):
+    """mcts.random_playout as Adam first wrote it: shuffle the empty cells
+    and fill them alternately."""
+    sim = board.copy()
+    empty = sim.legal_moves()
+    random.shuffle(empty)
+    player = to_move
+    for cell in empty:
+        sim.play(cell, player)
+        player = 3 - player
+    return RED if sim.has_won(RED) else BLUE
+
+
+
+def _reference_find_bridge(board, c, me):
+    """playouts.find_bridge as Qistina first wrote it."""
+    for e in board.neighbours[c]:
+        if not board.is_empty(e):
+            continue
+        common = set(board.neighbours[c]) & set(board.neighbours[e])
+        occupied = 0
+        for cell in common:
+            if board.cells[cell] == me:
+                occupied += 1
+        if occupied >= 2:
+            return e
+    return None
+
+
+def _reference_bridge_playout(board, to_move):
+    """playouts.bridge_playout using the original find_bridge."""
+    sim = board.copy()
+    empty = sim.legal_moves()
+    random.shuffle(empty)
+    player = to_move
+    for cell in empty:
+        if not sim.is_empty(cell):
+            continue
+        sim.play(cell, player)
+        bridge = _reference_find_bridge(sim, cell, 3 - player)
+        if bridge is not None:
+            sim.play(bridge, 3 - player)
+            continue
+        player = 3 - player
+    return RED if sim.has_won(RED) else BLUE
 
 
 if __name__ == "__main__":
