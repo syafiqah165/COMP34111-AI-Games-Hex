@@ -1,0 +1,3 @@
+game,pair,seed,red,blue,our_colour,winner_colour,winner,status,duration_s,our_move_time_s,opp_move_time_s,our_moves,opp_moves,our_s_per_move
+1,1,1234,Group016Agent,NaiveAgent,Red,Red,Group016Agent,ok,70.68,70.014,0.008,,,
+2,1,1234,NaiveAgent,Group016Agent,Blue,Blue,Group016Agent,ok,75.26,74.681,0.008,,,
