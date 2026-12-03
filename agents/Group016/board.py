@@ -9,9 +9,15 @@ an agent that tries many moves. HexBoard keeps its own copy of the position:
 - Red connects the top row (x == 0) to the bottom row (x == size - 1).
   Blue connects the left column (y == 0) to the right column (y == size - 1).
 
+Everything that depends only on the board size (neighbours, edges, bridge
+shapes) is worked out once per size and shared by every HexBoard, so the
+methods used inside playouts do plain list lookups.
+
 This module only answers questions about a position. It does not decide which
 move to play; that belongs to the agent.
 """
+
+from collections import deque
 
 from src.Board import Board
 from src.Colour import Colour
@@ -19,9 +25,8 @@ from src.Tile import Tile
 
 EMPTY, RED, BLUE = 0, 1, 2
 
-# Neighbour tables are the same for every board of a given size, so they are
-# built once and shared.
-_NEIGHBOURS_CACHE: dict[int, list[tuple[int, ...]]] = {}
+# returned by stones_to_connect when the opponent has cut every route
+UNREACHABLE = float("inf")
 
 
 def colour_to_player(colour: Colour) -> int:
@@ -34,10 +39,25 @@ def opponent(player: int) -> int:
     return 3 - player
 
 
-def _build_neighbours(size: int) -> list[tuple[int, ...]]:
-    """For each cell index, the indices of its (up to 6) neighbours."""
-    if size not in _NEIGHBOURS_CACHE:
-        table = []
+# ---- tables built once per board size ------------------------------------
+
+class _Tables:
+    """Precomputed facts about an empty board of one size.
+
+    neighbours[c]   cells next to c (up to 6)
+    start_cells[p]  cells on player p's first edge (Red: top row, Blue: left column)
+    is_end[p][c]    True if c is on player p's second edge
+    is_start[p][c]  True if c is on player p's first edge
+    bridge_gaps[c]  (e, a, b) for each bridge between a and b whose two gap
+                    cells are c and e (see HexBoard.bridge_response)
+    """
+
+    __slots__ = ("neighbours", "start_cells", "is_start", "is_end", "bridge_gaps")
+
+    def __init__(self, size: int):
+        n = size * size
+
+        self.neighbours = []
         for x in range(size):
             for y in range(size):
                 nb = []
@@ -46,18 +66,58 @@ def _build_neighbours(size: int) -> list[tuple[int, ...]]:
                     ny = y + Tile.J_DISPLACEMENTS[k]
                     if 0 <= nx < size and 0 <= ny < size:
                         nb.append(nx * size + ny)
-                table.append(tuple(nb))
-        _NEIGHBOURS_CACHE[size] = table
-    return _NEIGHBOURS_CACHE[size]
+                self.neighbours.append(tuple(nb))
 
+        # index 0 unused so tables can be indexed by RED (1) / BLUE (2)
+        self.start_cells = [
+            (),
+            tuple(range(size)),                       # Red: x == 0
+            tuple(x * size for x in range(size)),     # Blue: y == 0
+        ]
+        self.is_start = [
+            [],
+            [c < size for c in range(n)],
+            [c % size == 0 for c in range(n)],
+        ]
+        self.is_end = [
+            [],
+            [c >= size * (size - 1) for c in range(n)],      # Red: x == size - 1
+            [c % size == size - 1 for c in range(n)],        # Blue: y == size - 1
+        ]
+
+        # Two adjacent cells c and e share two neighbours a and b, except at
+        # an edge where they share one. When they share two, a and b form a
+        # bridge with c and e as its gaps.
+        self.bridge_gaps = []
+        for c in range(n):
+            entries = []
+            for e in self.neighbours[c]:
+                common = [m for m in self.neighbours[c] if m in self.neighbours[e]]
+                if len(common) == 2:
+                    entries.append((e, common[0], common[1]))
+            self.bridge_gaps.append(tuple(entries))
+
+
+_TABLES: dict[int, _Tables] = {}
+
+
+def _tables(size: int) -> _Tables:
+    if size not in _TABLES:
+        _TABLES[size] = _Tables(size)
+    return _TABLES[size]
+
+
+# ---- the board -------------------------------------------------------------
 
 class HexBoard:
-    __slots__ = ("size", "cells", "neighbours")
+    __slots__ = ("size", "cells", "neighbours", "bridge_gaps", "_t")
 
     def __init__(self, size: int = 11):
         self.size = size
         self.cells = [EMPTY] * (size * size)
-        self.neighbours = _build_neighbours(size)
+        self._t = _tables(size)
+        self.neighbours = self._t.neighbours
+        self.bridge_gaps = self._t.bridge_gaps
 
     # ---- conversion ----------------------------------------------------
 
@@ -84,7 +144,9 @@ class HexBoard:
         hb = HexBoard.__new__(HexBoard)
         hb.size = self.size
         hb.cells = self.cells[:]
+        hb._t = self._t
         hb.neighbours = self.neighbours
+        hb.bridge_gaps = self.bridge_gaps
         return hb
 
     # ---- moves ---------------------------------------------------------
@@ -106,16 +168,6 @@ class HexBoard:
 
     # ---- win detection -------------------------------------------------
 
-    def _on_start_edge(self, cell: int, player: int) -> bool:
-        if player == RED:
-            return cell < self.size                 # x == 0
-        return cell % self.size == 0                # y == 0
-
-    def _on_end_edge(self, cell: int, player: int) -> bool:
-        if player == RED:
-            return cell >= self.size * (self.size - 1)  # x == size - 1
-        return cell % self.size == self.size - 1        # y == size - 1
-
     def is_winning_move(self, cell: int, player: int) -> bool:
         """True if placing player's stone on the empty cell wins the game.
 
@@ -124,8 +176,10 @@ class HexBoard:
         """
         cells = self.cells
         nbs = self.neighbours
-        start = self._on_start_edge(cell, player)
-        end = self._on_end_edge(cell, player)
+        is_start = self._t.is_start[player]
+        is_end = self._t.is_end[player]
+        start = is_start[cell]
+        end = is_end[cell]
         if start and end:  # only possible on a 1x1 board
             return True
         seen = {cell}
@@ -133,33 +187,32 @@ class HexBoard:
         while stack:
             c = stack.pop()
             for n in nbs[c]:
-                if n not in seen and cells[n] == player:
+                if cells[n] == player and n not in seen:
                     seen.add(n)
                     stack.append(n)
-                    if not start and self._on_start_edge(n, player):
-                        start = True
-                    if not end and self._on_end_edge(n, player):
-                        end = True
+                    start = start or is_start[n]
+                    end = end or is_end[n]
                     if start and end:
                         return True
         return False
 
     def has_won(self, player: int) -> bool:
-        """True if player connects their two edges on the current board."""
-        size = self.size
+        """True if player connects their two edges on the current board.
+
+        Called once at the end of every playout, so it is kept lean: edge
+        tests are list lookups.
+        """
         cells = self.cells
-        if player == RED:
-            stack = [y for y in range(size) if cells[y] == RED]
-        else:
-            stack = [x * size for x in range(size) if cells[x * size] == BLUE]
-        seen = set(stack)
         nbs = self.neighbours
+        is_end = self._t.is_end[player]
+        stack = [c for c in self._t.start_cells[player] if cells[c] == player]
+        seen = set(stack)
         while stack:
             c = stack.pop()
-            if self._on_end_edge(c, player):
+            if is_end[c]:
                 return True
             for n in nbs[c]:
-                if n not in seen and cells[n] == player:
+                if cells[n] == player and n not in seen:
                     seen.add(n)
                     stack.append(n)
         return False
@@ -171,6 +224,93 @@ class HexBoard:
         if self.has_won(BLUE):
             return BLUE
         return EMPTY
+
+    # ---- patterns and evaluation ---------------------------------------
+
+    def bridge_response(self, cell: int, owner: int) -> int | None:
+        """If cell is one gap of a bridge belonging to owner, and the other
+        gap is empty, return the other gap: the move that keeps the bridge
+        connected. Otherwise None.
+
+        A bridge is two stones of the same colour that are not adjacent but
+        share two empty neighbours (its gaps). Gives the same answers as
+        playouts.find_bridge, without building sets.
+        """
+        cells = self.cells
+        for e, a, b in self.bridge_gaps[cell]:
+            if cells[e] == EMPTY and cells[a] == owner and cells[b] == owner:
+                return e
+        return None
+
+    def stones_to_connect(self, player: int) -> tuple[float, list[int]]:
+        """Fewest extra stones player needs to connect their edges, and one
+        route that achieves it.
+
+        Returns (count, route):
+        - count: number of empty cells player must still fill. 0 means player
+          has already won; UNREACHABLE means the opponent has blocked every
+          route.
+        - route: the empty cells to fill, in order from player's first edge
+          to their second. Their own stones on the route cost nothing and are
+          not listed. If several routes are equally short, one is returned.
+
+        This assumes the opponent does not respond, so it is an optimistic
+        estimate ("shortest path" distance), not a guarantee.
+        Runs a 0-1 breadth-first search: own stone = 0, empty = 1,
+        opponent stone = wall.
+        """
+        cells = self.cells
+        nbs = self.neighbours
+        is_end = self._t.is_end[player]
+        opp = 3 - player
+        n = len(cells)
+        dist = [n + 1] * n   # n + 1 is more than any real distance
+        prev = [-1] * n
+        queue = deque()
+
+        for c in self._t.start_cells[player]:
+            v = cells[c]
+            if v == opp:
+                continue
+            if v == player:
+                dist[c] = 0
+                queue.appendleft(c)
+            else:
+                dist[c] = 1
+                queue.append(c)
+
+        while queue:
+            c = queue.popleft()
+            dc = dist[c]
+            for m in nbs[c]:
+                v = cells[m]
+                if v == opp:
+                    continue
+                if v == player:
+                    if dc < dist[m]:
+                        dist[m] = dc
+                        prev[m] = c
+                        queue.appendleft(m)
+                elif dc + 1 < dist[m]:
+                    dist[m] = dc + 1
+                    prev[m] = c
+                    queue.append(m)
+
+        best, best_d = -1, n + 1
+        for c in range(n):
+            if is_end[c] and dist[c] < best_d:
+                best, best_d = c, dist[c]
+        if best == -1:
+            return UNREACHABLE, []
+
+        route = []
+        c = best
+        while c != -1:
+            if cells[c] == EMPTY:
+                route.append(c)
+            c = prev[c]
+        route.reverse()
+        return best_d, route
 
     # ---- debugging -----------------------------------------------------
 
