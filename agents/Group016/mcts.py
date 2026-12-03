@@ -1,3 +1,4 @@
+import math
 import random
 import time
 
@@ -36,3 +37,86 @@ def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=
         plays[m] += 1
         i += 1
     return max(moves, key=lambda m: wins[m] / plays[m] if plays[m] else 0)
+
+
+class Node:
+    """One position in the search tree.
+
+    move:   the cell played to reach this position (None for the root)
+    player: who played that move, so wins are counted from their point of view
+    """
+
+    __slots__ = ("move", "parent", "player", "children", "untried", "wins", "visits")
+
+    def __init__(self, move, parent, player, untried):
+        self.move = move
+        self.parent = parent
+        self.player = player
+        self.children = []
+        self.untried = untried
+        self.wins = 0
+        self.visits = 0
+
+    def best_uct_child(self, c: float) -> "Node":
+        """Pick the child with the highest UCT score.
+
+        UCT = win rate + c * sqrt(ln(parent visits) / child visits)
+        The first part favours moves that have done well (exploitation),
+        the second favours moves we haven't tried much (exploration).
+        """
+        log_n = math.log(self.visits)
+        return max(
+            self.children,
+            key=lambda ch: ch.wins / ch.visits + c * math.sqrt(log_n / ch.visits),
+        )
+
+
+def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.7,
+                playout=random_playout, stats: dict | None = None) -> int:
+    """Monte Carlo Tree Search with UCT. Returns the cell to play.
+
+    Each iteration does the four phases from the lectures:
+    selection, expansion, simulation and backpropagation.
+    """
+    # The root's "player" is whoever moved last (the opponent), so its
+    # children are our moves.
+    root = Node(None, None, opponent(me), board.legal_moves())
+    deadline = time.time() + time_limit
+    iterations = 0
+
+    # Always run at least one iteration so root has a child to return
+    while iterations == 0 or time.time() < deadline:
+        node = root
+        sim = board.copy()
+
+        # 1. Selection: walk down fully expanded nodes using UCT
+        while not node.untried and node.children:
+            node = node.best_uct_child(c)
+            sim.play(node.move, node.player)
+
+        # 2. Expansion: add one child for a move not tried yet
+        if node.untried:
+            move = node.untried.pop(random.randrange(len(node.untried)))
+            player = opponent(node.player)
+            sim.play(move, player)
+            child = Node(move, node, player, sim.legal_moves())
+            node.children.append(child)
+            node = child
+
+        # 3. Simulation: play the rest of the game randomly
+        winner = playout(sim, opponent(node.player))
+
+        # 4. Backpropagation: each node counts wins for the player who moved into it
+        while node is not None:
+            node.visits += 1
+            if winner == node.player:
+                node.wins += 1
+            node = node.parent
+
+        iterations += 1
+
+    if stats is not None:
+        stats["iterations"] = iterations
+
+    # The most visited move is the most reliable choice
+    return max(root.children, key=lambda ch: ch.visits).move
