@@ -13,6 +13,7 @@ from src.Move import Move
 USE_SWAP_POLICY = True
 USE_BRIDGE_PLAYOUT = True
 USE_MCTS = True  # False = fall back to flat Monte Carlo
+USE_RAVE = True
 
 # Time management: the whole game gets 5 minutes of our thinking time
 TOTAL_TIME = 300.0
@@ -81,7 +82,7 @@ class Group016Agent(AgentBase):
         budget = self.move_budget(len(moves))
         playout = bridge_playout if USE_BRIDGE_PLAYOUT else random_playout
         if USE_MCTS:
-            move = mcts_search(hb, me, time_limit=budget, playout=playout)
+            move = mcts_search(hb, me, time_limit=budget, playout=playout, use_rave=USE_RAVE, k=1000)
         else:
             move = flat_monte_carlo(hb, me, time_limit=budget, playout=playout)
         return Move(*hb.to_xy(move))

@@ -5,14 +5,16 @@ import time
 from agents.Group016.board import HexBoard, RED, BLUE, opponent
 
 
-def random_playout(board: HexBoard, to_move: int) -> int:
-    """Fill the rest of the board randomly and return the winner (RED or BLUE).
+def random_playout(board: HexBoard, to_move: int) -> tuple[int, HexBoard]:
+    """Fill the rest of the board randomly and Return (winner, final_board)..
 
     A full Hex board always has exactly one winner, so we fill every empty
     cell first and check for a winner once at the end.
     The board method does this faster, with the same odds (see board.py).
     """
-    return board.random_playout_winner(to_move)
+    cells = board.random_fill(to_move)
+    winner = board._has_won_cells(cells, RED)
+    return winner, cells
 
 
 def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=random_playout) -> int:
@@ -25,7 +27,8 @@ def flat_monte_carlo(board: HexBoard, me: int, time_limit: float = 1.0, playout=
     while time.time() < deadline:
         m = moves[i % len(moves)]
         board.play(m, me)
-        if playout(board, opponent(me)) == me:
+        winner, _ = playout(board, opponent(me))
+        if winner == me:
             wins[m] += 1
         board.undo(m)
         plays[m] += 1
@@ -40,7 +43,7 @@ class Node:
     player: who played that move, so wins are counted from their point of view
     """
 
-    __slots__ = ("move", "parent", "player", "children", "untried", "wins", "visits")
+    __slots__ = ("move", "parent", "player", "children", "untried", "wins", "visits", "amaf_wins", "amaf_visits")
 
     def __init__(self, move, parent, player, untried):
         self.move = move
@@ -50,6 +53,8 @@ class Node:
         self.untried = untried
         self.wins = 0
         self.visits = 0
+        self.amaf_wins = 0
+        self.amaf_visits = 0
 
     def best_uct_child(self, c: float) -> "Node":
         """Pick the child with the highest UCT score.
@@ -72,10 +77,59 @@ class Node:
                 best, best_score = ch, score
         return best
 
+    def best_rave_child(self, c: float, k: float = 1000.0) -> "Node":
+        """Pick the child with the highest UCT score.
+
+        UCT = win rate + c * sqrt(ln(parent visits) / child visits)
+        The first part favours moves that have done well (exploitation),
+        the second favours moves we haven't tried much (exploration).
+        """
+        log_n = math.log(self.visits)
+
+        def score(ch):
+            # Normal win rate
+            normal_rate = ch.wins / ch.visits if ch.visits else 0.5
+
+            # AMAF win rate
+            amaf_rate = (
+                ch.amaf_wins / ch.amaf_visits
+                if ch.amaf_visits
+                else 0.5
+            )
+
+            # RAVE blending factor
+            beta = (
+                ch.amaf_visits
+                / (
+                    ch.visits
+                    + ch.amaf_visits
+                    + ch.visits * ch.amaf_visits / k
+                )
+                if ch.visits and ch.amaf_visits
+                else 0.0
+            )
+
+            blended_rate = (
+                (1.0 - beta) * normal_rate
+                + beta * amaf_rate
+            )
+
+            # Keep the UCT exploration term
+            exploration = (
+                c * math.sqrt(log_n / ch.visits)
+                if ch.visits
+                else float("inf")
+            )
+
+            return blended_rate + exploration
+
+        return max(self.children, key=score)
+
 
 def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.7,
-                playout=random_playout, stats: dict | None = None) -> int:
-    """Monte Carlo Tree Search with UCT. Returns the cell to play.
+                playout=random_playout, stats: dict | None = None, 
+                use_rave: bool = False, k: float = 1000.0,) -> int:
+    """Monte Carlo Tree Search with UCT (and optional RAVE). Returns the cell to play.
 
     Each iteration does the four phases from the lectures:
     selection, expansion, simulation and backpropagation.
@@ -93,7 +147,10 @@ def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.
 
         # 1. Selection: walk down fully expanded nodes using UCT
         while not node.untried and node.children:
-            node = node.best_uct_child(c)
+            if use_rave:
+                node = node.best_rave_child(c, k)
+            else:
+                node = node.best_uct_child(c)
             sim.play(node.move, node.player)
 
         # 2. Expansion: add one child for a move not tried yet
@@ -106,13 +163,29 @@ def mcts_search(board: HexBoard, me: int, time_limit: float = 1.0, c: float = 0.
             node = child
 
         # 3. Simulation: play the rest of the game randomly
-        winner = playout(sim, opponent(node.player))
+        winner, final_board = playout(sim, opponent(node.player))
 
         # 4. Backpropagation: each node counts wins for the player who moved into it
         while node is not None:
+
+            # Normal MCTS statistics
             node.visits += 1
+
             if winner == node.player:
                 node.wins += 1
+
+            # RAVE / AMAF statistics
+            if use_rave:
+                for child in node.children:
+                    cell = child.move
+                    player = child.player
+
+                    if final_board[cell] == player:
+                        child.amaf_visits += 1
+
+                        if winner == player:
+                            child.amaf_wins += 1
+
             node = node.parent
 
         iterations += 1

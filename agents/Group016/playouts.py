@@ -11,7 +11,7 @@ def find_bridge(board: HexBoard, c: int, me: int) -> int | None:
     """
     return board.bridge_response(c, me)
 
-def bridge_playout(board: HexBoard, to_move:  int) -> int:
+def bridge_playout(board: HexBoard, to_move: int) -> tuple[int, HexBoard]:
     sim = board.copy()
     empty = sim.legal_moves()
     random.shuffle(empty)
@@ -29,4 +29,5 @@ def bridge_playout(board: HexBoard, to_move:  int) -> int:
 
         player = opponent(player)
 
-    return RED if sim.has_won(RED) else BLUE
+    winner = RED if sim.has_won(RED) else BLUE
+    return winner, sim.cells
