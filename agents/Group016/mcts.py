@@ -5,15 +5,17 @@ import time
 from agents.Group016.board import HexBoard, RED, BLUE, opponent
 
 
-def random_playout(board: HexBoard, to_move: int) -> tuple[int, HexBoard]:
-    """Fill the rest of the board randomly and Return (winner, final_board)..
+def random_playout(board: HexBoard, to_move: int) -> tuple[int, list[int]]:
+    """Fill the rest of the board randomly and return (winner, final cells).
 
-    A full Hex board always has exactly one winner, so we fill every empty
-    cell first and check for a winner once at the end.
+    winner is RED or BLUE. A full Hex board always has exactly one winner,
+    so we fill every empty cell first and check for a winner once at the end.
     The board method does this faster, with the same odds (see board.py).
     """
     cells = board.random_fill(to_move)
-    winner = board._has_won_cells(cells, RED)
+    # _has_won_cells returns True/False: turn it into RED/BLUE, otherwise
+    # a Blue win (False == 0) never matches BLUE (2) and is never counted
+    winner = RED if board._has_won_cells(cells, RED) else BLUE
     return winner, cells
 
 

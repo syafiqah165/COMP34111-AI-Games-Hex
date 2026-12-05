@@ -14,6 +14,7 @@ import random
 from itertools import combinations
 
 from agents.Group016.board import BLUE, EMPTY, RED, UNREACHABLE, HexBoard
+from agents.Group016.mcts import random_playout
 from agents.Group016.playouts import bridge_playout, find_bridge
 from src.Board import Board
 from src.Colour import Colour
@@ -146,10 +147,28 @@ def test_random_playout_winner_matches_filled_board():
             assert not (check.has_won(RED) and check.has_won(BLUE))
 
 
+def test_playouts_return_red_or_blue():
+    """MCTS compares the winner with RED / BLUE. True/False would slip past a
+    plain `in (RED, BLUE)` check (True == 1 == RED), so check the type too:
+    a Blue win returned as False is never counted for Blue."""
+    for _, hb in _random_boards(300, seed=11, sizes=(3, 5, 11)):
+        if hb.winner() != EMPTY:
+            continue
+        for playout in (random_playout, bridge_playout):
+            for to_move in (RED, BLUE):
+                winner, cells = playout(hb, to_move)
+                assert type(winner) is int and winner in (RED, BLUE), (playout, winner)
+                check = HexBoard(hb.size)
+                check.cells = list(cells)
+                assert EMPTY not in check.cells
+                assert winner == (RED if check.has_won(RED) else BLUE)
+
+
 def test_random_playout_same_odds_as_original():
     """The new playout picks cells differently from the original, so the
     individual games differ, but every final board should be equally likely.
-    Check that the win rate it reports matches the original's."""
+    Check that the win rates mcts.random_playout reports, for Red AND Blue,
+    match the original's."""
     original_playout = _reference_random_playout
     rng = random.Random(9)
     for stones in (0, 6, 14):
@@ -159,11 +178,12 @@ def test_random_playout_same_odds_as_original():
         if hb.winner() != EMPTY:
             continue
         n = 20000
-        random.seed(1)
-        old = sum(original_playout(hb, RED) == RED for _ in range(n)) / n
-        random.seed(2)
-        new = sum(hb.random_playout_winner(RED) == RED for _ in range(n)) / n
-        assert abs(old - new) < 0.03, (stones, old, new)  # ~8 standard errors
+        for player in (RED, BLUE):
+            random.seed(1)
+            old = sum(original_playout(hb, RED)[0] == player for _ in range(n)) / n
+            random.seed(2)
+            new = sum(random_playout(hb, RED)[0] == player for _ in range(n)) / n
+            assert abs(old - new) < 0.03, (stones, player, old, new)  # ~8 std errors
 
 
 def test_random_fill_every_split_equally_likely():
@@ -232,7 +252,8 @@ def test_stones_to_connect_examples():
 
 def _reference_random_playout(board, to_move):
     """mcts.random_playout as Adam first wrote it: shuffle the empty cells
-    and fill them alternately."""
+    and fill them alternately. Returns (winner, final cells), the format
+    playouts now use (RAVE needs the final board)."""
     sim = board.copy()
     empty = sim.legal_moves()
     random.shuffle(empty)
@@ -240,8 +261,7 @@ def _reference_random_playout(board, to_move):
     for cell in empty:
         sim.play(cell, player)
         player = 3 - player
-    return RED if sim.has_won(RED) else BLUE
-
+    return (RED if sim.has_won(RED) else BLUE), sim.cells
 
 
 def _reference_find_bridge(board, c, me):
@@ -260,7 +280,8 @@ def _reference_find_bridge(board, c, me):
 
 
 def _reference_bridge_playout(board, to_move):
-    """playouts.bridge_playout using the original find_bridge."""
+    """playouts.bridge_playout using the original find_bridge.
+    Returns (winner, final cells)."""
     sim = board.copy()
     empty = sim.legal_moves()
     random.shuffle(empty)
@@ -274,7 +295,7 @@ def _reference_bridge_playout(board, to_move):
             sim.play(bridge, 3 - player)
             continue
         player = 3 - player
-    return RED if sim.has_won(RED) else BLUE
+    return (RED if sim.has_won(RED) else BLUE), sim.cells
 
 
 if __name__ == "__main__":
